@@ -72,7 +72,7 @@ li.ev .r b{color:var(--ink);font-weight:500}
 <header>
  <h1>Mappa lavori</h1>
  <div class="periodo" role="group" aria-label="Periodo">
-  <button data-g="7">7 giorni</button><button data-g="30">30 giorni</button><button data-g="90">90 giorni</button>
+  <button data-g="1">Domani</button><button data-g="7">7 giorni</button><button data-g="15">15 giorni</button>
  </div>
  <button class="bt" id="ricarica">Aggiorna</button>
  <span id="agg">Carico il calendario…</span>
@@ -100,8 +100,10 @@ const CENTRO = [41.8960, 12.4823];   // Piazza Venezia
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const km = m => (m / 1000).toLocaleString('it-IT', {maximumFractionDigits: 1, minimumFractionDigits: 1}) + ' km';
-let giorni = 30, dati = null, corrente = null, inCorrezione = null;
-try { giorni = Number(localStorage.getItem('ml_giorni')) || 30; } catch (e) {}
+// periodi (16/12/2026 17:33): Domani (giorni = 1: solo gli appuntamenti di domani), 7 giorni, 15 giorni
+const PERIODI = [1, 7, 15];
+let giorni = 7, dati = null, corrente = null, inCorrezione = null;
+try { const g = Number(localStorage.getItem('ml_giorni')); if (PERIODI.includes(g)) giorni = g; } catch (e) {}
 
 // ---------- geometria ----------
 function metri(a, b) {   // a, b = [lat, lon]
@@ -207,12 +209,16 @@ function linkGiro(lista) {
 }
 function disegna() {
   strPin.clearLayers();
-  const ev = dati.eventi.slice().sort((a, b) => a.inizio - b.inizio);
+  let ev = dati.eventi.slice().sort((a, b) => a.inizio - b.inizio);
+  if (giorni === 1) {   // Domani: gli eventi che toccano il giorno di domani (ora di Roma)
+    const kD = fmtK.format(Date.now() + 864e5);
+    ev = ev.filter(e => fmtK.format(e.inizio) <= kD && fmtK.format(Math.max(e.inizio, e.fine - 1)) >= kD);
+  }
   ev.forEach((e, i) => { e.n = i + 1; e.f = fascia(e); e.r = e.pos ? relazione([e.pos.lat, e.pos.lng]) : null; });
   const gruppi = new Map();
   for (const e of ev) { const k = fmtK.format(e.inizio); if (!gruppi.has(k)) gruppi.set(k, []); gruppi.get(k).push(e); }
   const el = document.getElementById('elenco');
-  if (!ev.length) { el.innerHTML = `<p class="vuoto">Nessun appuntamento nel calendario LAVORI nei prossimi ${giorni} giorni.</p>`; }
+  if (!ev.length) { el.innerHTML = `<p class="vuoto">Nessun appuntamento nel calendario LAVORI ${giorni === 1 ? 'per domani' : `nei prossimi ${giorni} giorni`}.</p>`; }
   else el.innerHTML = [...gruppi.values()].map(l => {
     const giro = linkGiro(l);
     return `<div class="giorno"><b>${esc(fmtG.format(l[0].inizio))}</b>${giro && l.filter(e => e.pos).length > 1 ? `<a class="bt" href="${giro}">Giro del giorno</a>` : ''}</div><ol>` +
@@ -236,7 +242,12 @@ function apriCalendario(e) {
   apri(e, false);   // la scheda resta pronta per quando si torna indietro
   if (!e.link) return;
   // sul telefono nella stessa scheda: Android passa il link all'app Calendar; sul PC in una scheda nuova
-  if (matchMedia('(max-width:760px)').matches) location.href = e.link;
+  // Android: con il solo link https Chrome restava nel browser (prova di Davide, 16/12/2026 17:33); l'intent
+  // chiede l'app Calendar e, se non prende il link, torna al browser (browser_fallback_url)
+  if (/Android/i.test(navigator.userAgent)) {
+    const u = new URL(e.link);
+    location.href = 'intent://' + u.host + u.pathname + u.search + '#Intent;scheme=https;package=com.google.android.calendar;S.browser_fallback_url=' + encodeURIComponent(e.link) + ';end';
+  } else if (matchMedia('(max-width:760px)').matches) location.href = e.link;
   else window.open(e.link, '_blank', 'noopener');
 }
 function apri(e, vola) {
@@ -301,7 +312,7 @@ function carica() {
   const pronti = iniziali; iniziali = null;
   if (pronti && pronti.errore) errore(pronti.errore);
   else if (pronti && pronti.giorni == giorni) ok(pronti);
-  else if (API) chiama({}, '?f=json&g=' + giorni + '&k=' + encodeURIComponent(K)).then(ok, errore);
+  else if (API) chiama({}, '?f=json&g=' + (giorni === 1 ? 2 : giorni) + '&k=' + encodeURIComponent(K)).then(ok, errore);   // l'app parte da oggi alle 00:00: per domani ne chiede 2
   else errore('nel link manca la chiave (#k=…): usa il link completo che ti ha dato lo studio');
 }
 document.querySelectorAll('.periodo button').forEach(b => b.addEventListener('click', () => {
